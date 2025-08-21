@@ -1,0 +1,198 @@
+import React, { useMemo, useState } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
+import { motion } from "framer-motion";
+
+// --- Utility helpers ---
+const fmt = (n: number, digits = 2) =>
+  isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: digits }) : "-";
+
+export default function HydrogenPVCalculator() {
+  const [pvKW, setPvKW] = useState(5_000); // PV DC size (kW)
+  const [capacityFactor, setCapacityFactor] = useState(25); // %
+  const [availability, setAvailability] = useState(95); // % of time system is available
+  const [sec, setSec] = useState(52); // kWh/kg H2 (specific energy consumption)
+  const [elecPrice, setElecPrice] = useState(0.12); // SAR/kWh assumed tariff or LCOE
+  const [opexPerKg, setOpexPerKg] = useState(1.0); // SAR/kg non-electric O&M
+
+  const results = useMemo(() => {
+    // Energy per day from PV (kWh/day)
+    const energyDay = pvKW * 24 * (capacityFactor / 100) * (availability / 100);
+    const h2kgDay = energyDay / sec; // kg/day
+    const h2tYear = (h2kgDay * 365) / 1000; // tons/year
+    const waterLDay = h2kgDay * 9; // ~9 L water per kg H2 (stoichiometric + allowance)
+    const o2kgDay = h2kgDay * 8; // ~8 kg O2 per kg H2
+
+    const lcohSarPerKg = sec * elecPrice + opexPerKg; // simple LCOH proxy
+    const lcohUsdPerKg = lcohSarPerKg / 3.75;
+
+    const energyYear = energyDay * 365; // kWh/year
+
+    return {
+      energyDay,
+      energyYear,
+      h2kgDay,
+      h2tYear,
+      waterLDay,
+      o2kgDay,
+      lcohSarPerKg,
+      lcohUsdPerKg,
+    };
+  }, [pvKW, capacityFactor, availability, sec, elecPrice, opexPerKg]);
+
+  return (
+    <div className="min-h-screen w-full bg-gray-50 p-6">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <motion.h1
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="text-2xl md:text-3xl font-semibold tracking-tight"
+        >
+          PV → H₂ Mini Calculator
+        </motion.h1>
+        <p className="text-gray-600">Quick, transparent estimates for green hydrogen output and simple LCOH from a PV-only supply. Built for portfolio demos and interviews.</p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Inputs */}
+          <Card className="shadow-sm">
+            <CardContent className="p-6 space-y-5">
+              <SectionTitle>Inputs</SectionTitle>
+
+              <Field label="PV Size (kW DC)">
+                <NumberInput value={pvKW} onChange={setPvKW} step={100} min={0} />
+              </Field>
+
+              <Field label={`Capacity Factor (${capacityFactor}%)`}>
+                <Slider
+                  value={[capacityFactor]}
+                  onValueChange={(v) => setCapacityFactor(v[0])}
+                  min={5}
+                  max={40}
+                  step={1}
+                />
+              </Field>
+
+              <Field label={`System Availability (${availability}%)`}>
+                <Slider
+                  value={[availability]}
+                  onValueChange={(v) => setAvailability(v[0])}
+                  min={70}
+                  max={100}
+                  step={1}
+                />
+              </Field>
+
+              <Field label="Electrolyzer SEC (kWh/kg H₂)">
+                <NumberInput value={sec} onChange={setSec} step={1} min={40} />
+                <p className="text-xs text-gray-500 mt-1">Typical PEM range ~48–55 kWh/kg depending on system.</p>
+              </Field>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Field label="Electricity Cost / LCOE (SAR/kWh)">
+                  <NumberInput value={elecPrice} onChange={setElecPrice} step={0.01} min={0} />
+                </Field>
+                <Field label="Non-electric O&M (SAR/kg)">
+                  <NumberInput value={opexPerKg} onChange={setOpexPerKg} step={0.5} min={0} />
+                </Field>
+              </div>
+
+              <div className="pt-2 flex gap-3">
+                <Button variant="default" onClick={() => {
+                  setPvKW(5_000); setCapacityFactor(25); setAvailability(95); setSec(52); setElecPrice(0.12); setOpexPerKg(1);
+                }}>Reset</Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Results */}
+          <Card className="shadow-sm">
+            <CardContent className="p-6 space-y-5">
+              <SectionTitle>Results</SectionTitle>
+
+              <KPIGrid
+                items={[
+                  { label: "Energy (kWh/day)", value: fmt(results.energyDay) },
+                  { label: "Energy (MWh/yr)", value: fmt(results.energyYear / 1000) },
+                  { label: "H₂ Output (kg/day)", value: fmt(results.h2kgDay) },
+                  { label: "H₂ Output (t/yr)", value: fmt(results.h2tYear) },
+                  { label: "Water Use (L/day)", value: fmt(results.waterLDay) },
+                  { label: "O₂ Byproduct (kg/day)", value: fmt(results.o2kgDay) },
+                  { label: "Simple LCOH (SAR/kg)", value: fmt(results.lcohSarPerKg, 3) },
+                  { label: "Simple LCOH (USD/kg)", value: fmt(results.lcohUsdPerKg, 3) },
+                ]}
+              />
+
+              <Notes>
+                <li>Energy/day = PV_kW × 24 × CapacityFactor × Availability.</li>
+                <li>H₂/day ≈ Energy/day ÷ SEC. Water ≈ 9 L/kg H₂; O₂ ≈ 8 kg/kg H₂.</li>
+                <li>Simple LCOH proxy = SEC×(SAR/kWh) + O&M/kg (capex not included).</li>
+              </Notes>
+
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card className="shadow-sm">
+          <CardContent className="p-6 space-y-3">
+            <SectionTitle>How to present it on your CV/LinkedIn</SectionTitle>
+            <ul className="list-disc pl-6 text-gray-700 space-y-2">
+              <li>Add a bullet: <em>“Built a PV→H₂ calculator estimating kg/day & LCOH; used to size 5–50 MW PEM concepts.”</em></li>
+              <li>Publish as a lightweight site (GitHub Pages) and add a QR code to your CV.</li>
+              <li>Pair it with a 2–3 page PDF showing two scenarios (e.g., 5 MW & 50 MW) and key charts.</li>
+            </ul>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h2 className="text-lg font-semibold tracking-tight mb-2">{children}</h2>;
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <Label className="text-sm text-gray-700">{label}</Label>
+      {children}
+    </div>
+  );
+}
+
+function NumberInput({ value, onChange, step = 1, min = 0 }: { value: number; onChange: (n: number) => void; step?: number; min?: number; }) {
+  return (
+    <Input
+      type="number"
+      value={Number.isFinite(value) ? value : 0}
+      onChange={(e) => onChange(Number(e.target.value))}
+      step={step}
+      min={min}
+      className=""
+    />
+  );
+}
+
+function KPIGrid({ items }: { items: { label: string; value: string | number }[] }) {
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      {items.map((it, idx) => (
+        <div key={idx} className="rounded-2xl border bg-white p-4 shadow-sm">
+          <div className="text-xs text-gray-500">{it.label}</div>
+          <div className="text-xl font-semibold">{it.value}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Notes({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border bg-white p-4 text-sm text-gray-600">
+      <ul className="list-disc pl-5 space-y-1">{children}</ul>
+    </div>
+  );
+}
